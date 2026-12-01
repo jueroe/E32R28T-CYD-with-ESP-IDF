@@ -2,7 +2,7 @@
 
 Diese Datei ist für die geplanten Folgeprojekte gedacht:
 
-1. **Außensensor** – SHT31 an einem ESP32-C3 super mini, stellt Temperatur und
+1. **Außensensor** – SHT35 an einem ESP32-S3 Devkit-C1, stellt Temperatur und
    Feuchte als HTTP/JSON bereit (Gegenstück zum Feld `remote` hier)
 2. **Zweites Raumgerät / ES3C28** – ESP32-S3 N16R8 (8 MB PSRAM, 16 MB Flash),
    gleiches Panel (ILI9341V, 240×320), aber RGB666 und kapazitiver Touch
@@ -29,10 +29,10 @@ Verwandte Dateien:
 |---|---|---|
 | `main/netcfg.c/.h` | WLAN, Standort, Gerätename, Außensensor-IP im NVS; `netcfg_hostname()` | keine (nur `connect.h`-Defaults setzen) |
 | `main/configmode.c/.h` | Access Point, Einrichtungsseite, Speichern + Neustart | TFT-Teile entfernen, wenn es kein Display gibt |
-| `main/webserver.c/.h` | `GET /api/values` als JSON, `/` als Browserseite | Wertequelle tauschen (SHT31 statt BME280) |
+| `main/webserver.c/.h` | `GET /api/values` als JSON, `/` als Browserseite | Wertequelle tauschen |
 | `main/discovery.c/.h` | mDNS `<name>.local`, `_http._tcp` | keine |
 | `main/textutil.c/.h` | HTML-/JSON-Maskierung | keine |
-| `main/sensor.c/.h` | Muster: Sensor abstrahieren + **letzten Messwert cachen** (`sensor_last()`) | Treiber ersetzen, Cache-Muster behalten |
+| `main/sensor.c/.h` | Unit ENV III (SHT30 + QMP6988) über `driver/i2c_master`, samt **Cache des letzten Messwerts** (`sensor_last()`) | bei anderem Sensor nur die beiden Lesefunktionen tauschen, Cache behalten |
 | `main/gfx.c/.h`, `main/ttf.c/.h`, `main/fonts/`, `main/tjpgd/` | Zeichnen, TrueType, JPEG | nur bei Geräten mit Display |
 | `main/layout.h` | alle Koordinaten/Maße an einer Stelle | neue Werte, Aufbau übernehmen |
 | `main/clock.c/.h` | NTP + Zeitzone, Modulname bewusst **nicht** `time` | keine |
@@ -43,15 +43,15 @@ Nicht übertragbar (board- und projektgebunden): `board_e32r28t.h`, `partitions.
 
 ---
 
-## 2. Ziel A: SHT31-Außensensor (ESP32-C3 super mini)
+## 2. Ziel A: SHT31-Außensensor (ESP32-S3 Devkit-C1)
 
 Der einfachste Fall – kein Display, keine Bilder, nur Sensor + Netzwerk.
 
 1. Neues ESP-IDF-Projekt, `netcfg`, `configmode` (ohne TFT), `webserver`,
    `discovery`, `textutil` übernehmen
-2. `sensor.c` gegen SHT31 tauschen (I²C, Adresse 0x44 oder 0x45, Kommando 0x2400
-   „measure, high repeatability", danach ~15 ms warten und 6 Bytes lesen;
-   Umrechnung `-45 + 175 * raw / 65535` bzw. `100 * raw / 65535`)
+2. `sensor.c` **nicht neu schreiben** – der SHT30-Teil passt bereits (Adresse
+   0x44/0x45, Kommando 0x2400, CRC-8, Umrechnung). Nur den QMP6988-Teil entfernen
+   und `pressure_hpa` auf 0 lassen, oder das Feld aus `sensor_reading_t` streichen
 3. JSON-Schema **identisch** zu diesem Gerät halten (`temperature_c`,
    `humidity_rh`, `valid`, `age_s`), damit die Wetterstation später beide Geräte
    gleich behandeln kann. Druck einfach weglassen

@@ -12,8 +12,8 @@ dependencies:
   ## littlefs_create_partition_image() CMake helper
   joltwallet/littlefs: "^1.23.0"
 
-  ## BME280 temperature/humidity/pressure sensor (includes espressif/i2c_bus)
-  espressif/bme280: "^0.1.1"
+  ## The sensors (SHT30 + QMP6988) are driven directly over driver/i2c_master,
+  ## so no sensor component is needed here.
 
   ## mDNS responder: makes the unit reachable as <hostname>.local, independent
   ## of the router's DNS (not part of ESP-IDF 6.x any more)

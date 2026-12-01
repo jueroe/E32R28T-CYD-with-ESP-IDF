@@ -1,4 +1,5 @@
-/* BME280 temperature / humidity / pressure sensor on the I2C bus. */
+/* UNIT ENV III on the I2C bus: SHT30 for temperature/humidity and QMP6988 for
+ * barometric pressure. */
 
 #pragma once
 
@@ -8,9 +9,9 @@
 #include "esp_err.h"
 
 typedef struct {
-    float temperature_c; /* °C */
-    float humidity_rh;   /* % relative humidity */
-    float pressure_hpa;  /* hPa */
+    float temperature_c; /* °C, from the SHT30 */
+    float humidity_rh;   /* % relative humidity, from the SHT30 */
+    float pressure_hpa;  /* hPa, from the QMP6988 */
 } sensor_reading_t;
 
 /** Bring up the I2C bus and the sensor. */

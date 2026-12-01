@@ -2,7 +2,8 @@
  * Room thermometer / hygrometer / barometer on the QDtech / LCDWiki
  * "2.8inch ESP32-32E Display" (SKU E32R28T, "Cheap Yellow Display"):
  *
- *   ESP32-D0WD-V3, ILI9341V (240x320 portrait), XPT2046 touch, BME280.
+ *   ESP32-D0WD-V3, ILI9341V (240x320 portrait), XPT2046 touch,
+ *   M5Stack Unit ENV III (SHT30 + QMP6988) on I2C.
  *
  * The application shows a wallpaper chosen by season and time of day and the
  * current temperature as "xx,x°" in the large glass tile.  The wallpaper files
@@ -462,7 +463,7 @@ static void thermometer_task(void)
 
         char stamp[32];
         const int tenths = (int)lroundf(reading.temperature_c * 10.0f);
-        ESP_LOGI(TAG, "%s BME280: %.2f C, %.1f %%rH, %.1f hPa, IP %s",
+        ESP_LOGI(TAG, "%s ENV III: %.2f C, %.1f %%rH, %.1f hPa, IP %s",
                  clock_format(stamp, sizeof(stamp)), reading.temperature_c, reading.humidity_rh,
                  reading.pressure_hpa, wifi_ip_address());
 
@@ -498,9 +499,9 @@ static void network_task(void *argument)
     netcfg_t cfg;
     const bool stored = netcfg_load(&cfg);
     ESP_LOGI(TAG, "WLAN \"%s\" from %s", cfg.ssid, stored ? "NVS" : "connect.h");
-    ESP_LOGI(TAG, "device name \"%s\", offset %d.%d C, outdoor sensor %s", cfg.name,
-             cfg.offset_tenths / 10, abs(cfg.offset_tenths % 10),
-             cfg.remote[0] != '\0' ? cfg.remote : "not set");
+    ESP_LOGI(TAG, "device name \"%s\", offset %s%d.%d C, outdoor sensor %s", cfg.name,
+             cfg.offset_tenths < 0 ? "-" : "", abs(cfg.offset_tenths) / 10,
+             abs(cfg.offset_tenths) % 10, cfg.remote[0] != '\0' ? cfg.remote : "not set");
 
     bool connected = false;
     if (wifi_init() != ESP_OK) {
@@ -672,7 +673,7 @@ void app_main(void)
     }
 
     if (sensor_init() != ESP_OK) {
-        ESP_LOGW(TAG, "BME280 not available, continuing without sensor values");
+        ESP_LOGW(TAG, "Unit ENV III not available, continuing without sensor values");
     }
 
     if (touch_init() != ESP_OK) {

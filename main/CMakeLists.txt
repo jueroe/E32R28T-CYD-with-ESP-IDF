@@ -47,8 +47,7 @@ idf_component_register(SRCS
                                 espressif__esp_lcd_ili9341
                                 atanisoft__esp_lcd_touch_xpt2046
                                 joltwallet__littlefs
-                                espressif__bme280
-                                espressif__i2c_bus)
+                                espressif__mdns)
 
 # Build the littlefs image for the "storage" partition from data/ and write it
 # together with `idf.py flash`.  Everything below data/ keeps its relative path:

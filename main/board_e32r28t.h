@@ -137,7 +137,7 @@
 #define BOARD_TOUCH_Z_THRESHOLD   250
 
 /* ------------------------------------------------------------------------- */
-/* I2C bus for the BME280                                                    */
+/* I2C bus: M5Stack Unit ENV III (SHT30 + QMP6988)                           */
 /* ------------------------------------------------------------------------- */
 /* Wired to connector P3 ("SPI peripheral"), because the 4-pin expand connector
  * only offers IO35, which is input-only and therefore unusable for I2C:
@@ -150,8 +150,11 @@
 #define BOARD_I2C_PIN_SCL         GPIO_NUM_27
 #define BOARD_I2C_FREQ_HZ         100000
 
-/* BME280 breakout: I2C mode (CS to 3V3), SDO to GND = address 0x76 */
-#define BOARD_BME280_ADDRESS      0x76
+/* Unit ENV III: two chips on one bus, the Grove cable carries both.
+ * SHT30  - temperature and humidity, ADDR pin to GND = 0x44
+ * QMP6988- barometric pressure, fixed address 0x70 */
+#define BOARD_SHT30_ADDRESS       0x44
+#define BOARD_QMP6988_ADDRESS     0x70
 
 /* ------------------------------------------------------------------------- */
 /* RGB status LED: common anode, one chip per colour, low level = on         */

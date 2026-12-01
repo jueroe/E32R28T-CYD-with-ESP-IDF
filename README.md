@@ -11,7 +11,7 @@ verifiziert. Das Projekt wird zum Raumthermometer ausgebaut.
 
 | Funktion | Vorgabe |
 |---|---|
-| Sensor | BME280 (Temperatur, relative Luftfeuchte, Luftdruck) über I²C – **läuft** |
+| Sensor | **M5Stack Unit ENV III**: SHT30 (Temperatur, relative Luftfeuchte) + QMP6988 (Luftdruck) über I²C |
 | Uhrzeit | NTP über WLAN, Zeitzone Europe/Berlin – **läuft**, Anzeige vorerst `dd.mm. hh:mm` |
 | Temperatur | große Ziffern für die ganzen °C, Komma und eine Nachkommastelle, das `°` nur ein Viertel so groß |
 | Luftfeuchte | darunter, etwa halb so große Schrift, Format `xx,x %rF` |
@@ -583,7 +583,7 @@ welcher IP und welchem Namen `thermometer-kueche` steht.
 
 ## Temperatur kalibrieren (Offset) - [main/netcfg.c](main/netcfg.c), [main/sensor.c](main/sensor.c)
 
-Der BME280 sitzt im Gehäuse und misst deshalb etwas zu warm. Statt im Code zu
+Der Sensor sitzt im Gehäuse und misst deshalb etwas zu warm. Statt im Code zu
 rechnen, lässt sich ein Offset auf der Einrichtungsseite
 (`http://192.168.4.1`, Feld **Temperatur-Offset in °C**) eintragen:
 
@@ -702,6 +702,78 @@ Haus aus, unter Android erst ab Version 12 (davor hilft z. B. die App
 „Bonjour Browser“ oder die IP-Adresse). In solchen Fällen bleibt der Weg über
 den Router-Hostnamen oder direkt die IP aus dem JSON-Feld `ip`.
 
+## Sensoren: M5Stack Unit ENV III - [main/sensor.c](main/sensor.c)
+
+Am I²C-Bus hängen **zwei Chips** in einem Gehäuse (Grove-Kabel, beide Adressen
+auf einer Leitung):
+
+| Chip | Messgröße | Adresse | Ansprache |
+|---|---|---|---|
+| **SHT30** | Temperatur, relative Feuchte | 0x44 (0x45 möglich) | Kommando 0x2400, dann 6 Bytes |
+| **QMP6988** | Luftdruck | 0x70 (0x56 möglich) | OTP-Koeffizienten + Polynom |
+
+Temperatur und Feuchte kommen **vom SHT30**, nicht vom Druckchip: der QMP6988 hat
+zwar auch einen Thermometer, aber einen unkalibrierten, der nur für die
+Druckkompensation gebraucht wird.
+
+### SHT30
+
+1. Kommando `0x2400` senden (Einzelmessung, hohe Wiederholgenauigkeit, **ohne**
+   Clock-Stretching)
+2. 20 ms warten – der Sensor quittiert während der Messung nicht, ein sofortiger
+   Leseversuch scheitert
+3. 6 Bytes lesen: Temperatur MSB/LSB/CRC, Feuchte MSB/LSB/CRC
+4. **CRC-8 prüfen** (Polynom 0x31, Startwert 0xFF) – bei Fehler wird der Messwert
+   verworfen und im Log gemeldet
+5. `T = -45 + 175 · raw/65535`, `RH = 100 · raw/65535`, Feuchte auf 0–100 begrenzt
+
+Der erste Befehl nach dem Einschalten geht gelegentlich verloren; der Init
+versucht es deshalb fünfmal.
+
+### QMP6988
+
+1. Chip-ID lesen (0xD1, erwartet 0x5C)
+2. Software-Reset (0xE0 = 0xE6), 20 ms warten
+3. **25 OTP-Bytes** ab 0xA0 lesen und daraus die Koeffizienten `a0/a1/a2`,
+   `b00`, `bt1/bt2`, `bp1/bp2/bp3`, `b11/b12/b21` bilden
+4. Filter setzen (0xF1 = 0x02, IIR-Koeffizient 4)
+5. Pro Messung: `0xF4 = 0x31` (T 1×, P 8×, **Forced Mode**), 30 ms warten,
+   6 Bytes ab 0xF7 lesen
+6. Kompensation in Ganzzahlarithmetik (Zwischenwerte brauchen 64 Bit), Ergebnis
+   ist Pa·4 → `hPa = wert / 16 / 100`
+
+**Plausibilitätsprüfung:** Liegt das Ergebnis außerhalb 250…1200 hPa, wird es
+verworfen. Das fängt genau die Fehlerklasse ab, die der BME280 zuvor hatte –
+Zahlen, die formal berechnet, aber physikalisch unmöglich sind.
+
+### Adresssuche und Bus-Scan
+
+Beim Start probt `scan_bus()` jede Adresse von 0x08 bis 0x77 und loggt jede, die
+antwortet:
+
+```
+I (4836) sensor: I2C0 ready: SDA=23 SCL=27, 100 kHz (Unit ENV III)
+I (4846) sensor: I2C device found at 0x44
+I (4856) sensor: I2C device found at 0x70
+I (4876) sensor: SHT30 ready at 0x44, first reading 22.0 C, 42.7 %rH
+I (4896) sensor: QMP6988 ready at 0x70 (chip id 0x5C)
+I (4946) sensor: sensor ready: 21.4 C, 42.8 %rH, 973 hPa
+```
+
+Fehlt 0x44 in dieser Liste, ist es die Verkabelung. Ist nur der QMP6988 nicht da,
+läuft die Anzeige mit Temperatur und Feuchte weiter und der Druck bleibt auf dem
+letzten Wert stehen (`QMP6988 not available, the pressure stays at the last value`).
+
+### Was bewusst nicht eingebaut ist
+
+* **Kein Feuchte-Offset.** Für die Temperatur gibt es einen (siehe
+  [Temperatur kalibrieren](#temperatur-kalibrieren-offset)), für die Feuchte
+  nicht – ein falscher Feuchte-Offset verdeckt genau die Probleme, die man sehen
+  will (Zugluft, Wandplatz, Lüftungsverhalten).
+* **Kein Höhenausgleich des Drucks.** Angezeigt wird der Absolutdruck, wie ihn
+  der Sensor liefert. Die Umrechnung auf Meeresniveau hängt von der Höhe ab und
+  würde einen zweiten Einstellwert verlangen.
+
 ## Hardware
 
 | Baustein | Details |
@@ -727,7 +799,7 @@ Gerätebeschreibung `cyd-e32r28t` des Tactility-Projekts.
 | BOOT-Taste | 0 |
 | microSD (nicht genutzt) | CS 5, SCK 18, MISO 19, MOSI 23 |
 | Audio (nicht genutzt) | Enable 4 (Low = ein), Ausgang 26 |
-| BME280 (I²C) | **SDA = 23, SCL = 27** (Stecker P3), 3V3/GND von P4 |
+| Unit ENV III (I²C) | **SDA = 23, SCL = 27** (Stecker P3), 3V3/GND von P4; SHT30 0x44, QMP6988 0x70 |
 
 ### Stecker am Board
 
@@ -796,8 +868,9 @@ Bereich, der vorher unbenutzt war.
    gezeichnet, siehe [Warum die Anzeige in Bändern gezeichnet wird](#warum-die-anzeige-in-bändern-gezeichnet-wird)
 4. littlefs-Partition `storage` einhängen (beim ersten Mal formatieren), Belegung
    und Dateianzahl loggen
-5. BME280 über I²C initialisieren (Adresse 0x76, 16× Oversampling); der Init
-   kehrt erst zurück, wenn eine vollständige Messung vorliegt
+5. Unit ENV III über I²C initialisieren: erst der Bus-Scan (loggt jede
+   antwortende Adresse), dann SHT30 und QMP6988; der Init kehrt erst zurück, wenn
+   eine vollständige Messung vorliegt
 6. XPT2046 initialisieren
 7. Zeitzone setzen, **Netzwerk-Task starten** (WLAN + NTP, läuft im Hintergrund)
 8. Backlight auf 100 %, LED grün
@@ -1054,7 +1127,8 @@ Component Registry nach `managed_components/`:
 * `espressif/esp_lcd_ili9341` 2.1.0 (ILI9341-Treiber für `esp_lcd`)
 * `atanisoft/esp_lcd_touch_xpt2046` 1.0.6 + `espressif/esp_lcd_touch` 1.2.1
 * `joltwallet/littlefs` 1.23.0 (Dateisystem der Wallpaper-Partition)
-* `espressif/bme280` 0.1.1 + `espressif/i2c_bus` 1.5.2 (Sensor am I²C-Bus; die
+* kein Sensor-Component mehr: SHT30 und QMP6988 werden direkt über
+  `driver/i2c_master` angesprochen (vorher `espressif/bme280`; die
   i2c_bus-Version nutzt ab ESP-IDF 5.3 den neuen `i2c_master`-Treiber, der alte
   `driver/i2c.h` existiert in IDF 6 nicht mehr)
 * `espressif/esp_jpeg` – **nicht mehr nötig**: der JPEG-Decoder TJpgDec liegt als
@@ -1121,10 +1195,10 @@ Webserver hängen – früher blieb das Bild einfach stehen.
 | [main/font5x7.c](main/font5x7.c), [main/font5x7.h](main/font5x7.h) | 5×7-Pixel-Font (A–Z, 0–9, Satzzeichen), generiert |
 | [main/touch.c](main/touch.c), [main/touch.h](main/touch.h) | XPT2046: SPI-Bus, `esp_lcd_touch`, Rohwert → Bildschirmkoordinate |
 | [main/storage.c](main/storage.c), [main/storage.h](main/storage.h) | littlefs: Mount der `storage`-Partition, Belegung, Dateizählung |
-| [main/sensor.c](main/sensor.c), [main/sensor.h](main/sensor.h) | BME280: I²C-Bus, Sensor-Init, Temperatur/Feuchte/Druck |
+| [main/sensor.c](main/sensor.c), [main/sensor.h](main/sensor.h) | Unit ENV III: I²C-Bus, SHT30 (T/Feuchte) und QMP6988 (Druck) mit eigener Kompensation |
 | [main/background.h](main/background.h) | Tabelle der 48 Wallpaper-Dateinamen und Textfarben je Jahreszeit/Tageszeit |
 | [data/](data) | Inhalt der littlefs-Partition (Wallpaper), wird beim Bauen zum Image |
-| [main/idf_component.yml](main/idf_component.yml) | Abhängigkeiten aus der Component Registry (LCD, Touch, littlefs, BME280, mDNS) |
+| [main/idf_component.yml](main/idf_component.yml) | Abhängigkeiten aus der Component Registry (LCD, Touch, littlefs, mDNS) |
 | [tools/gen_font5x7.py](tools/gen_font5x7.py) | Erzeugt den Font neu (Glyphen als ASCII-Art, mit Probedruck) |
 | [sdkconfig.defaults](sdkconfig.defaults) | 4 MB Flash, 240 MHz CPU, Ziel esp32, eigene Partitionstabelle, littlefs-Namenslänge 128, Z-Druckschwelle des Touch-Treibers, WiFi-Puffer (RAM), SoftAP für den Konfigurationsmodus, TLS-Optionen für HTTPS |
 | [partitions.csv](partitions.csv) | Partitionstabelle: nvs, phy_init, 3 MB App, 1 MB littlefs |
@@ -1146,8 +1220,8 @@ I (2690) gfx: canvas 240x160: 76800 bytes
 I (2750) storage: littlefs mounted at /littlefs: 1024 KiB total, 36 KiB free
 …   (16 Ordnerzeilen, je 3 Dateien)
 I (4650) storage: 48 files in total (48 JPEG), 728964 bytes
-I (4650) sensor: I2C0 for BME280: SDA=23 SCL=27, 100 kHz, address 0x76
-I (5060) sensor: BME280 ready, first reading: 22.08 C, 47.0 %rH, 966.8 hPa
+I (4836) sensor: I2C0 ready: SDA=23 SCL=27, 100 kHz (Unit ENV III)
+I (4876) sensor: SHT30 ready at 0x44, first reading 22.0 C, 42.7 %rH
 I (5060) touch: SPI2 for XPT2046: SCK=25 MOSI=32 MISO=39 CS=33
 I (5060) touch: XPT2046 ready, raw axes 300..3805 / 215..3712, swap=0 mirror=1/0
 I (5070) ttf: 147528 byte font loaded, ascent 2189 / descent -600 / gap 0 (font units)
@@ -1171,7 +1245,7 @@ I (8100) clock: clock synchronised after 1100 ms
 I (8100) clock: time is 18.10.2026 16:17:12 (Europe/Berlin)
 I (8100) clock: sun at 48.41490736914154: rise 07:39 (placeholder), set 18:19 (placeholder)
 I (9557) sun: sunrise 07:38, sunset 18:23 (Europe/Berlin)
-I (16221) cyd: 18.10.2026 16:17:22 BME280: 22.40 C, 47.2 %rH, 966.8 hPa, IP 192.168.123.122
+I (17786) cyd: 01.12.2026 16:45:51 ENV III: 21.47 C, 42.8 %rH, 973.4 hPa, IP 192.168.123.192
 I (15777) cyd: background 2/1/0 at 18.10. 17:37: …/backgrounds/autumn/day/wild-flowers-desert.jpg, text colour 0xFFFF
 I (15777) cyd: status LED: white, dimmed
 I (16471) cyd: frame: 22,4 degC, text from (25,160), 187 px wide, degree at (215,40), decode 27 ms, total 276 ms
@@ -1196,8 +1270,8 @@ weiter.
 | `storage: 0 files in total` obwohl Wallpaper vorhanden | Dateien liegen nicht unter `data/` (z. B. eine Ebene zu tief, etwa `data/backgrounds/backgrounds/…`). Prüfen mit `python -m littlefs list build\storage.bin --block-size 4096` im Ordner `build\littlefs_py_venv\Scripts\` |
 | littlefs-Image zu groß für die Partition | Weniger/kleinere JPEGs, oder `storage` in [partitions.csv](partitions.csv) vergrößern (App-Partition entsprechend verkleinern) und Tabelle neu flashen |
 | Dateiname wird nicht angelegt / `LFS_ERR_NAMETOOLONG` | Name länger als `CONFIG_LITTLEFS_OBJ_NAME_LEN - 1` (aktuell 127 Zeichen), oder das Image wurde vor der Änderung gebaut: `.\idf fullclean` und neu bauen |
-| BME280 meldet `no BME280 at 0x76` | SDA/SCL vertauscht oder nicht kontaktiert (SDA = IO23/P3-Pin1, SCL = IO27/P3-Pin4), 3V3/GND fehlen, oder die Adressbrücke ist nicht auf 0x76 (SDO an GND). Pull-ups: Breakout hat 10 kΩ, sonst 4,7 kΩ nach 3V3 ergänzen |
-| BME280 liefert unsinnige Werte | Sensor kurz vorher verlötet/angefasst – Selbstaufheizung; 1–2 Minuten warten. Druck wird in hPa ausgegeben (965,5 hPa entspricht ca. 400 m Höhe) |
+| `no SHT30 found at 0x44/0x45` | SDA/SCL vertauscht oder nicht kontaktiert (SDA = IO23/P3-Pin1, SCL = IO27/P3-Pin4), 3V3/GND fehlen. Das Log listet vorher jede antwortende I²C-Adresse (`I2C device found at …`) – fehlt 0x44 dort ganz, ist es die Verkabelung, nicht der Sensor |
+| Feuchte weicht von einem Referenzgerät ab | SHT30 und Referenz sollten bei gleicher Temperatur ±2 %rF liegen. Große Abweichungen meist ein Zugluft-/Wandplatz-Problem, nicht der Sensor. Ein Feuchte-Offset ist bewusst nicht eingebaut – nur der Temperatur-Offset |
 | `Could not open COM8, the port is busy` beim Flashen | Ein noch laufender Monitor hält den Port: im Monitor `Strg+]`, sonst das Fenster schließen, dann erneut flashen |
 | `undefined reference to 'app_main'` | `main.c` fehlt in der `SRCS`-Liste von [main/CMakeLists.txt](main/CMakeLists.txt) – passiert, wenn die ESP-IDF-Erweiterung die Liste synchronisiert, während die Datei kurzzeitig gelöscht war. Datei wieder eintragen |
 | Wallpaper erscheint, aber die Farben stimmen nicht (grün/lila) | Byte-Reihenfolge des JPEG-Ergebnisses: `flags.swap_color_bytes` in [wallpaper.c](main/wallpaper.c) umschalten |
@@ -1242,7 +1316,7 @@ weiter.
 | `<hostname>.local` wird nicht aufgelöst | mDNS fehlt beim Client: unter Windows beide Dienste prüfen (`Dnscache`/`fdPHost`), unter Android erst ab Version 12 vorhanden, manche Firmennetze blockieren Multicast. Im Log steht `discovery: announced as http://….local/`; sonst Router-Hostname oder IP nutzen |
 | `192.168.4.1` zeigt die Messwertseite statt der Einrichtung | War ein Fehler: Messwert- und Einrichtungs-Server lauschten beide auf Port 80. Behoben durch `webserver_stop()` beim Eintritt in den Konfigurationsmodus – im Log muss `readings endpoint stopped` vor `access point` stehen |
 | `Nothing matches the given URI` | Pfad falsch: genau `/api/values`, `/api` oder `/`. Der Server im Konfigurationsmodus kennt diese Pfade nicht |
-| JSON zeigt `"valid":false` und `null` | Noch kein Messwert im Speicher: Sensor fehlt (`no BME280 at 0x76` im Log) oder die Abfrage kam vor dem ersten Frame |
+| JSON zeigt `"valid":false` und `null` | Noch kein Messwert im Speicher: Sensor fehlt (`no SHT30 found …` im Log) oder die Abfrage kam vor dem ersten Frame |
 | `connect.h: No such file or directory` | [connect.h](main/connect.h) fehlt, weil sie nicht im Repository liegt: `Copy-Item main\connect.example.h main\connect.h` und Werte eintragen |
 | Uhrzeit bleibt `01.01. 00:00` | Platzhalter aus [main.c](main/main.c): kein WLAN, kein NTP-Antwort innerhalb `CONNECT_SNTP_WAIT_MS`, oder Port 123/UDP von der Firewall blockiert. Testweise anderen Server in `CONNECT_SNTP_SERVER` eintragen (`pool.ntp.org`) |
 | `sun: request failed: ESP_ERR_HTTP_CONNECT` mit `No matching trusted root certificate found` | `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y` fehlt (siehe [HTTPS und Zertifikate](#https-und-zertifikate)) |
@@ -1318,7 +1392,7 @@ Abhängigkeiten selbst nach. `sdkconfig.defaults` wirkt nur bei neu erzeugter
 
 1. ~~Partitionierung~~ – erledigt, siehe [Flash-Aufteilung](#flash-aufteilung)
 2. ~~littlefs + Wallpaper~~ – erledigt, siehe [Wallpaper-Ablage](#wallpaper-ablage)
-3. ~~BME280~~ – erledigt: SDA = IO23, SCL = IO27, Adresse 0x76
+3. ~~BME280~~ – erledigt; inzwischen durch die Unit ENV III ersetzt (SHT30 0x44, QMP6988 0x70)
 4. ~~Hochformat + Testbild ausgelagert~~ – erledigt: `testscreen.c`, Anzeige 240×320
 5. ~~JPEG-Anzeige~~ – erledigt: `wallpaper.c`, `ocean-sunset.jpg` wird dekodiert
 6. ~~Temperatur im Großformat~~ – erledigt: `bigdigit.c`, Kachel x 25…215 / y 25…175

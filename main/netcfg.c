@@ -172,10 +172,11 @@ esp_err_t netcfg_save(const netcfg_t *cfg)
     s_cfg = *cfg;
     s_from_nvs = true;
     s_loaded = true;
-    ESP_LOGI(TAG, "stored \"%s\": WLAN \"%s\", location %s / %s, offset %d.%d C, outdoor sensor %s",
+    ESP_LOGI(TAG,
+             "stored \"%s\": WLAN \"%s\", location %s / %s, offset %s%d.%d C, outdoor sensor %s",
              s_cfg.name, s_cfg.ssid, s_cfg.latitude, s_cfg.longitude,
-             s_cfg.offset_tenths / 10, abs(s_cfg.offset_tenths % 10),
-             s_cfg.remote[0] != '\0' ? s_cfg.remote : "-");
+             s_cfg.offset_tenths < 0 ? "-" : "", abs(s_cfg.offset_tenths) / 10,
+             abs(s_cfg.offset_tenths) % 10, s_cfg.remote[0] != '\0' ? s_cfg.remote : "-");
     return ESP_OK;
 }
 

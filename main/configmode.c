@@ -815,8 +815,9 @@ static esp_err_t handler_save(httpd_req_t *req)
                             "Die Einstellungen konnten nicht abgelegt werden.");
     }
 
-    ESP_LOGI(TAG, "web: stored \"%s\", offset %d.%d C, restarting", next.ssid,
-             next.offset_tenths / 10, abs(next.offset_tenths % 10));
+    ESP_LOGI(TAG, "web: stored \"%s\", offset %s%d.%d C, restarting", next.ssid,
+             next.offset_tenths < 0 ? "-" : "", abs(next.offset_tenths) / 10,
+             abs(next.offset_tenths) % 10);
     s_saved = true;
     s_restart_at_us = esp_timer_get_time() + CONFIGMODE_RESTART_DELAY_US;
 
